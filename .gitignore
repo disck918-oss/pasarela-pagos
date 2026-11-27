@@ -1,0 +1,7 @@
+
+.venv/
+
+__pycache__/
+*.pyc
+pagos.db
+control_fallos/

@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package pagos.v1;
+
+// ---------- Tipos compartidos ----------
+
+enum EstadoPago {
+  ESTADO_PAGO_DESCONOCIDO = 0;  // valor 0 siempre reservado (buena práctica proto3)
+  APROBADO = 1;
+  RECHAZADO = 2;
+  PENDIENTE = 3;
+}
+
+enum MedioPago {
+  MEDIO_PAGO_DESCONOCIDO = 0;
+  TARJETA = 1;
+  BILLETERA_DIGITAL = 2;
+}
+
+// ---------- Servicio de Autorización ----------
+
+service ServicioAutorizacion {
+  // Idempotente por operation_id: repetir la misma operación devuelve el mismo resultado.
+  rpc Autorizar(AutorizarRequest) returns (AutorizarResponse);
+}
+
+message AutorizarRequest {
+  string operation_id = 1;      // clave de idempotencia propagada desde la API REST
+  int64 monto_centimos = 2;     // se evita float para dinero
+  string moneda = 3;            // "PEN", "USD"
+  MedioPago medio_pago = 4;
+  string token_medio_pago = 5;  // token del medio de pago, nunca el número real
+}
+
+message AutorizarResponse {
+  string operation_id = 1;
+  EstadoPago estado = 2;
+  string codigo_autorizacion = 3;  // vacío si fue rechazado
+  string motivo_rechazo = 4;       // vacío si fue aprobado
+}
+
+// ---------- Servicio de Comprobantes ----------
+
+service ServicioComprobantes {
+  // Idempotente por operation_id: no emite dos comprobantes para el mismo pago.
+  rpc Emitir(EmitirRequest) returns (EmitirResponse);
+}
+
+message EmitirRequest {
+  string operation_id = 1;
+  string codigo_autorizacion = 2;
+  int64 monto_centimos = 3;
+  string moneda = 4;
+  string cliente_nombre = 5;
+}
+
+message EmitirResponse {
+  string operation_id = 1;
+  string numero_comprobante = 2;  // ej. "B001-00000123"
+  string emitido_en = 3;          // fecha-hora ISO 8601
+}

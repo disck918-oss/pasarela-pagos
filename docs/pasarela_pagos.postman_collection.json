@@ -1,0 +1,620 @@
+{
+  "info": {
+    "name": "Pasarela de Pagos - Sistemas Distribuidos",
+    "description": "Colección de pruebas REST de la pasarela de pagos.\n\nRequisitos: Autorización (50051), Comprobantes (50052) y el orquestador (uvicorn, puerto 8000) en ejecución.\nCarpeta 1: flujo normal y validaciones (se puede ejecutar completa con el Collection Runner).\nCarpeta 2: fallos; requieren activar el fallo a mano antes de cada petición (ver la descripción de cada una).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1 - Flujo normal y validaciones",
+      "item": [
+        {
+          "name": "01 - 201 Pago exitoso",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"run\", Date.now().toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Estado APROBADO con comprobante\", () => {",
+                  "  pm.expect(j.estado).to.eql(\"APROBADO\");",
+                  "  pm.expect(j.numero_comprobante).to.be.a(\"string\");",
+                  "});",
+                  "pm.collectionVariables.set(\"clave_ok\", j.id);",
+                  "pm.collectionVariables.set(\"comprobante_ok\", j.numero_comprobante);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-ok"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "Flujo feliz: REST -> gRPC Autorizar -> gRPC Emitir. Genera una clave nueva en cada corrida."
+          }
+        },
+        {
+          "name": "02 - 200 Reintento idempotente (misma clave, mismo body)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK (resultado guardado)\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Header Idempotent-Replayed\", () => pm.response.to.have.header(\"Idempotent-Replayed\", \"true\"));",
+                  "pm.test(\"Mismo comprobante que el pago original\", () => pm.expect(pm.response.json().numero_comprobante).to.eql(pm.collectionVariables.get(\"comprobante_ok\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-ok"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "Debe devolver el resultado guardado SIN volver a cobrar: mismo comprobante y header Idempotent-Replayed."
+          }
+        },
+        {
+          "name": "03 - 409 Misma clave con body distinto",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"409 Conflict\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-ok"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 999,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "La misma Idempotency-Key con otro monto es un conflicto."
+          }
+        },
+        {
+          "name": "04 - 400 Falta Idempotency-Key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "Sin el header Idempotency-Key la API responde 400."
+          }
+        },
+        {
+          "name": "05 - 400 Monto negativo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Detalle de validación\", () => pm.expect(pm.response.json().detalle).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-neg"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": -5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "Validación de esquema (Pydantic): monto debe ser > 0."
+          }
+        },
+        {
+          "name": "06 - 400 Moneda inválida",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-moneda"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"EUR\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "Solo se aceptan PEN y USD."
+          }
+        },
+        {
+          "name": "07 - 402 Medio de pago bloqueado",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"402 Payment Required\", () => pm.response.to.have.status(402));",
+                  "pm.test(\"Motivo MEDIO_DE_PAGO_BLOQUEADO\", () => pm.expect(pm.response.json().motivo_rechazo).to.eql(\"MEDIO_DE_PAGO_BLOQUEADO\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-bloq"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_bloqueada\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "El servicio de Autorización rechaza el token bloqueado."
+          }
+        },
+        {
+          "name": "08 - 402 Monto excede el límite",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"402 Payment Required\", () => pm.response.to.have.status(402));",
+                  "pm.test(\"Motivo MONTO_EXCEDE_LIMITE\", () => pm.expect(pm.response.json().motivo_rechazo).to.eql(\"MONTO_EXCEDE_LIMITE\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-limite"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 9000,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "Montos mayores a 5,000.00 son rechazados."
+          }
+        },
+        {
+          "name": "09 - 200 Consultar pago",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Pago APROBADO\", () => pm.expect(pm.response.json().estado).to.eql(\"APROBADO\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pagos/{{clave_ok}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos",
+                "{{clave_ok}}"
+              ]
+            },
+            "description": "Consulta el pago creado en la petición 01."
+          }
+        },
+        {
+          "name": "10 - 404 Pago inexistente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pagos/no-existe-{{run}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos",
+                "no-existe-{{run}}"
+              ]
+            },
+            "description": "Un id que no existe responde 404."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 - Fallos e idempotencia (manual)",
+      "item": [
+        {
+          "name": "11 - 503 Servicio de Autorización caído",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"503 Service Unavailable\", () => pm.response.to.have.status(503));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-503"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "ANTES de enviar: en la raíz del proyecto ejecutar\n  echo \"error\" > control_fallos/autorizacion.txt\nTarda ~1 s (3 intentos con backoff). DESPUÉS desactivar el fallo:\n  echo \"ninguno\" > control_fallos/autorizacion.txt\ny volver a enviar esta misma petición: debe dar 201 (la clave se liberó tras el fallo)."
+          }
+        },
+        {
+          "name": "12 - 504 Respuesta perdida (timeout)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"504 Gateway Timeout\", () => pm.response.to.have.status(504));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-504"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "ANTES de enviar:\n  echo \"perdida:4\" > control_fallos/autorizacion.txt\nEl servicio SÍ procesa el cobro pero responde tarde: el cliente vence por timeout (~7 s con reintentos) y no sabe si se cobró. Luego desactivar el fallo (\"ninguno\") y enviar la petición 13."
+          }
+        },
+        {
+          "name": "13 - 201 Reintento tras el timeout (sin doble cobro)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Pago APROBADO\", () => pm.expect(pm.response.json().estado).to.eql(\"APROBADO\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-{{run}}-504"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monto\": 150.5,\n  \"moneda\": \"PEN\",\n  \"medio_pago\": \"TARJETA\",\n  \"token_medio_pago\": \"tok_abc\",\n  \"cliente_nombre\": \"Juan Perez\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pagos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pagos"
+              ]
+            },
+            "description": "Misma clave que la petición 12, con el fallo ya desactivado. Debe dar 201. En la terminal de Autorización debe verse 'operation_id REPETIDO ... NO se cobra de nuevo'."
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "run",
+      "value": "0"
+    },
+    {
+      "key": "clave_ok",
+      "value": ""
+    },
+    {
+      "key": "comprobante_ok",
+      "value": ""
+    }
+  ]
+}

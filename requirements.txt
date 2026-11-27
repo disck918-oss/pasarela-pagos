@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+pydantic
+grpcio
+grpcio-tools
+httpx
+pytest
